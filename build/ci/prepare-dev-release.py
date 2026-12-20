@@ -94,6 +94,11 @@ def prepare_complete_initial_install(
     tag_prefix = "radar-puffin-nightly" if release_kind == "nightly" else "radar-puffin-build"
     release_tag = f"{tag_prefix}-{candidate['product_git_head'][:7]}-{source_set_id}-{artifact_set_id}"
     if feature_plan is not None and feature_plan.get('schema') == 'libreecho-product-target-plan-v3':
+        features = tuple(record['feature_id'] for record in feature_plan['features'])
+        if features == ('tts', 'wakeword', 'stt', 'assistant') and not (
+                candidate.get('local_only_test') == '1' and candidate.get('public_release_mode') == '0'
+                and candidate.get('ota_signing_mode') == 'local' and candidate.get('update_channel') == 'dev'):
+            fail('four-feature install bundle requires locally signed local-only dev candidate')
         if combined_release_tag and combined_release_tag != feature_plan['release']:
             fail('combined publication differs from signed target release')
         release_tag = feature_plan['release']
@@ -111,7 +116,8 @@ def prepare_complete_initial_install(
         (f"{prefix}-verification.txt", verification),
         (f"{prefix}-run-one-shot.sh", product / "tools" / "run-one-shot.sh"),
     ]
-    for feature in FEATURES:
+    bundle_features = tuple(record['feature_id'] for record in feature_plan['features']) if feature_plan else FEATURES
+    for feature in bundle_features:
         files.extend((
             (f"{prefix}-{feature}.squashfs", sources_dir / f"{feature}.squashfs"),
             (f"{prefix}-{feature}.manifest.json", sources_dir / f"{feature}.manifest.json"),
@@ -188,7 +194,7 @@ def prepare_complete_initial_install(
         "features": [
             {"name": feature, "payload": records[f"{prefix}-{feature}.squashfs"],
              "manifest": records[f"{prefix}-{feature}.manifest.json"]}
-            for feature in FEATURES
+            for feature in bundle_features
         ],
         "amonet": amonet_record(target),
     }

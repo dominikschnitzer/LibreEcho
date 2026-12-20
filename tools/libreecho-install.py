@@ -2940,6 +2940,7 @@ def adb_reboot_confirmed(adb_bin: str, serial: str, timeout: float = 90) -> None
 
 
 V3_FEATURES = ("airplay2", "tts", "wakeword", "stt", "assistant")
+V3_LOCAL_TEST_FEATURES = ("tts", "wakeword", "stt", "assistant")
 V3_TRANSACTION_ID = re.compile(r"[A-Za-z0-9._+~:-]{1,96}")
 
 
@@ -2986,10 +2987,13 @@ def load_v3_target(release_dir: Path | str, release: str, target: str) -> dict[s
     transaction = values.get("transaction_id", "")
     if not V3_TRANSACTION_ID.fullmatch(transaction) or transaction in {".", ".."}:
         raise InstallerError("signed v3 target has an invalid transaction id")
-    if values.get("feature_ids") != ",".join(V3_FEATURES):
-        raise InstallerError("signed v3 target must carry all five features")
+    feature_ids = tuple(values.get("feature_ids", "").split(","))
+    if feature_ids not in (V3_FEATURES, V3_LOCAL_TEST_FEATURES):
+        raise InstallerError("signed v3 target has an unsupported feature set")
+    # The bundle is bound to the signed target manifest. A four-feature set is
+    # therefore accepted here only when its locally trusted signature verifies.
     features = {}
-    for feature in V3_FEATURES:
+    for feature in feature_ids:
         record = {}
         for key in ("sha256", "size", "manifest_sha256", "manifest_size"):
             value = values.get(f"feature_{feature}_{key}", "")
@@ -3011,7 +3015,7 @@ def _v3_matches_bundle(v3: dict[str, Any], manifest: dict[str, Any]) -> None:
     if v3["boot_sha256"] != manifest["boot"]["sha256"]:
         raise InstallerError("signed v3 target boot differs from the installed boot image")
     staged = {feature["name"]: feature for feature in manifest["features"]}
-    if set(staged) != set(V3_FEATURES):
+    if set(staged) != set(v3["features"]):
         raise InstallerError("bundle features differ from the signed v3 target")
     for name, record in v3["features"].items():
         feature = staged[name]

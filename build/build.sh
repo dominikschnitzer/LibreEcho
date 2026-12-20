@@ -2425,13 +2425,17 @@ USERDATA_TREE=
 userdata_manifest_sha=
 userdata_tree_bytes=
 if [[ "$FEATURES_ENABLED" == 1 && "$PUBLIC_RELEASE_MODE" != 1 ]]; then
-  USERDATA_TREE="$RUN/userdata-tree"
-  echo "=== preparing clean production userdata tree ==="
-  "$PIPELINE/prepare_userdata_tree.sh" "$RUN" "$USERDATA_TREE" | tee "$RUN/userdata-tree-build.log"
-  userdata_manifest_sha="$(sha256sum "$USERDATA_TREE/libreecho/data-manifest.json" | awk '{print $1}')"
-  userdata_tree_bytes="$(du -s -B1 "$USERDATA_TREE" | awk '{print $1}')"
-  echo "userdata_tree_manifest_sha256=$userdata_manifest_sha"
-  echo "userdata_tree_bytes=$userdata_tree_bytes"
+  if [[ "$LOCAL_ONLY_TEST" == 1 && "$LOCAL_ONLY_SKIP_AIRPLAY" == 1 ]]; then
+    echo "=== userdata tree not staged: explicit local-only AirPlay-skip test ==="
+  else
+    USERDATA_TREE="$RUN/userdata-tree"
+    echo "=== preparing clean production userdata tree ==="
+    "$PIPELINE/prepare_userdata_tree.sh" "$RUN" "$USERDATA_TREE" | tee "$RUN/userdata-tree-build.log"
+    userdata_manifest_sha="$(sha256sum "$USERDATA_TREE/libreecho/data-manifest.json" | awk '{print $1}')"
+    userdata_tree_bytes="$(du -s -B1 "$USERDATA_TREE" | awk '{print $1}')"
+    echo "userdata_tree_manifest_sha256=$userdata_manifest_sha"
+    echo "userdata_tree_bytes=$userdata_tree_bytes"
+  fi
 else
   echo "=== feature userdata excluded by public base policy ==="
 fi
@@ -2625,6 +2629,7 @@ run_id=$run_id
 public_release_mode=$PUBLIC_RELEASE_MODE
 local_only_test=$LOCAL_ONLY_TEST
 local_only_skip_airplay=$LOCAL_ONLY_SKIP_AIRPLAY
+userdata_tree_staged=$([[ -n "$userdata_manifest_sha" ]] && echo 1 || echo 0)
 build_source=$PIPELINE
 build_git_head=$build_head
 build_git_state=$build_state

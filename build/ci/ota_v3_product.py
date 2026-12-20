@@ -9,15 +9,29 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import re
 import sys
 import tarfile
 from pathlib import Path
 
-from ota_v2_product import (ContractError, DAEMONS, FEATURES, HEX64, VERSION,
+from ota_v2_product import (ContractError, DAEMONS, FEATURES as DEFAULT_FEATURES, HEX64, VERSION,
                             digest, fail, load_json, expected_public_key_sha256,
                             validate_file_records)
 from target_registry import DEFAULT, load_target
+
+LOCAL_TEST_FEATURES = ('tts', 'wakeword', 'stt', 'assistant')
+
+
+def features_for(plan=None):
+    ids = tuple(r.get('feature_id') for r in plan.get('features', []) if isinstance(r, dict)) if isinstance(plan, dict) else ()
+    if ids == LOCAL_TEST_FEATURES:
+        if (os.environ.get('LIBREECHO_LOCAL_ONLY_TEST') != '1'
+                or os.environ.get('LIBREECHO_PUBLIC_RELEASE', '0') != '0'
+                or os.environ.get('LIBREECHO_OTA_SIGNING_MODE') != 'local'):
+            fail('four-feature target requires the gated local-only signed dev test path')
+        return LOCAL_TEST_FEATURES
+    return DEFAULT_FEATURES
 
 SCHEMA = 'libreecho-product-target-plan-v3'
 INVENTORY_SCHEMA = 'libreecho-product-target-assets-v3'
@@ -71,8 +85,9 @@ def validate_plan(plan, target=DEFAULT):
     if plan['release'].startswith('radar-puffin-v') and plan['release'] != 'radar-puffin-v' + plan['version']:
         fail('stable release tag/version mismatch')
     records = plan['features']
-    if not isinstance(records, list) or [r.get('feature_id') for r in records if isinstance(r, dict)] != list(FEATURES):
-        fail('v3 target must contain exactly five ordered features')
+    features = features_for(plan)
+    if not isinstance(records, list) or [r.get('feature_id') for r in records if isinstance(r, dict)] != list(features):
+        fail('v3 target feature order/count invalid')
     slug = load_target(target)['release_slug']
     for r in records:
         fid = r['feature_id']
@@ -95,7 +110,7 @@ def validate_plan(plan, target=DEFAULT):
 
 def emit_manifest(plan):
     records = validate_plan(plan, plan.get('board', DEFAULT))
-    ordered = [(key, ','.join(FEATURES) if key == 'feature_ids' else plan[key]) for key in TOP]
+    ordered = [(key, ','.join(features_for(plan)) if key == 'feature_ids' else plan[key]) for key in TOP]
     for r in records:
         ordered.extend((f'feature_{r["feature_id"]}_{key}', r[key]) for key in FIELDS)
     ordered.append(('config_schema', plan['config_schema']))
@@ -139,8 +154,13 @@ def parse_manifest(raw):
                 fail('v3 manifest duplicate or empty field')
             fields[key] = value
         reject_forbidden(fields)
-        keys = list(TOP) + [f'feature_{fid}_{key}' for fid in FEATURES for key in FIELDS] + ['config_schema']
-        if list(fields) != keys or fields['feature_ids'] != ','.join(FEATURES):
+        feature_ids = tuple(fields.get('feature_ids', '').split(','))
+        if feature_ids not in (tuple(DEFAULT_FEATURES), LOCAL_TEST_FEATURES):
+            fail('v3 manifest feature set invalid')
+        if feature_ids == LOCAL_TEST_FEATURES and (os.environ.get('LIBREECHO_LOCAL_ONLY_TEST') != '1' or os.environ.get('LIBREECHO_OTA_SIGNING_MODE') != 'local'):
+            fail('four-feature target requires local-only test mode and local signing')
+        keys = list(TOP) + [f'feature_{fid}_{key}' for fid in feature_ids for key in FIELDS] + ['config_schema']
+        if list(fields) != keys:
             fail('v3 manifest unknown, missing or reordered fields')
         def number(value):
             if not re.fullmatch(r'[1-9][0-9]*', value):
@@ -151,7 +171,7 @@ def parse_manifest(raw):
             plan[key] = number(plan[key])
         plan['config_schema'] = number(fields['config_schema'])
         plan['features'] = []
-        for fid in FEATURES:
+        for fid in feature_ids:
             record = {'feature_id': fid, **{key: fields[f'feature_{fid}_{key}'] for key in FIELDS}}
             for key in ('size', 'manifest_size'):
                 record[key] = number(record[key])

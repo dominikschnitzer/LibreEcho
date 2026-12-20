@@ -6,19 +6,34 @@ import json
 from pathlib import Path
 import shutil
 import sys
+import os
 
 from ota_v2_product import ContractError, DAEMONS, FEATURES, digest, fail, load_json, validate_file_records
 from ota_v3_product import SCHEMA, INVENTORY_SCHEMA, asset_records, emit_manifest, transaction_id
 from target_registry import DEFAULT, load_target
 
+DEFAULT_FEATURES = FEATURES
+LOCAL_TEST_FEATURES = ('tts', 'wakeword', 'stt', 'assistant')
+
+
+def selected_features(update_channel):
+    if os.environ.get('LIBREECHO_LOCAL_ONLY_SKIP_AIRPLAY') == '1':
+        if (os.environ.get('LIBREECHO_LOCAL_ONLY_TEST') != '1' or update_channel != 'dev'
+                or os.environ.get('LIBREECHO_PUBLIC_RELEASE', '0') != '0'
+                or os.environ.get('LIBREECHO_OTA_SIGNING_MODE') != 'local'):
+            fail('four-feature target requires the gated local-only signed dev test path')
+        return LOCAL_TEST_FEATURES
+    return DEFAULT_FEATURES
+
 
 def plan(catalog_path, boot, *, target, release, version, update_channel, config_schema):
+    features = selected_features(update_channel)
     catalog = load_json(catalog_path, 'candidate catalog')
-    if not isinstance(catalog, dict) or catalog.get('board', DEFAULT) != target or set(catalog.get('features', {})) != set(FEATURES):
+    if not isinstance(catalog, dict) or catalog.get('board', DEFAULT) != target or set(catalog.get('features', {})) != set(features):
         fail('candidate catalog target/features mismatch')
     slug = load_target(target)['release_slug']
     records, sources = [], {}
-    for fid in FEATURES:
+    for fid in features:
         entry = catalog['features'][fid]
         if not isinstance(entry, dict) or set(entry) != {'payload', 'manifest'}:
             fail('candidate feature record malformed')
@@ -54,7 +69,7 @@ def plan(catalog_path, boot, *, target, release, version, update_channel, config
               'update_channel': update_channel, 'service_profile': 'production',
               'commit_policy': 'after-slot-confirm', 'minimum_updater_schema': 3,
               'boot_filename': 'boot.img', 'boot_size': boot_size, 'boot_sha256': boot_sha,
-              'features': records, 'config_schema': config_schema}
+              'features': records, 'config_schema': config_schema, '_feature_ids': features}
     result['transaction_id'] = transaction_id(result)
     emit_manifest(result)
     return result, sources
