@@ -17,7 +17,7 @@ class LocalOnlyBuildModeTests(unittest.TestCase):
         self.assertIn('LOCAL_ONLY_TEST="${LIBREECHO_LOCAL_ONLY_TEST:-0}"', self.text)
         self.assertIn('[[ $publish_current -eq 0 ]]', self.text)
         self.assertIn('[[ "$PUBLIC_RELEASE_MODE" == 0 ]]', self.text)
-        self.assertIn('[[ "$IMAGE_PROFILE" == development && "$OTA_SIGNING_MODE" == github ]]', self.text)
+        self.assertIn('[[ "$IMAGE_PROFILE" == ota && "$OTA_SIGNING_MODE" == local && "$UPDATE_CHANNEL" == dev', self.text)
 
     def test_only_source_offer_assembly_is_skipped(self) -> None:
         self.assertIn('if [[ "$FEATURES_ENABLED" == 1 && "$PUBLIC_RELEASE_MODE" != 1 && "$LOCAL_ONLY_TEST" != 1 ]]; then', self.text)
@@ -27,6 +27,7 @@ class LocalOnlyBuildModeTests(unittest.TestCase):
         self.assertGreaterEqual(self.text.count("local_only_test=$LOCAL_ONLY_TEST"), 2)
         self.assertGreaterEqual(self.text.count("source_offer_status="), 2)
         self.assertIn("NOT_GENERATED_LOCAL_ONLY", self.text)
+        self.assertIn("NOT_FOR_REDISTRIBUTION_LOCAL_ONLY", self.text)
 
 
 if __name__ == "__main__":

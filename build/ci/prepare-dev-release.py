@@ -227,6 +227,10 @@ def prepare_complete_initial_install(
         "ota_bundle": True,
         "hardware_accepted": hardware_accepted(target),
         "feature_policy": "community-noncommercial",
+        "local_only_test": candidate.get("local_only_test") == "1",
+        "source_offer_status": candidate.get("source_offer_status", "NOT_APPLICABLE"),
+        "redistribution_status": candidate.get("redistribution_status", "RELEASE_CLOSURE_REQUIRED"),
+        "redistributable": candidate.get("local_only_test") != "1",
         "sources": sources,
         "artifacts": [records[name] for name, _ in files],
     }
@@ -244,6 +248,8 @@ def prepare_complete_initial_install(
         "This is a signed development build for controlled hardware testing. "
         "It includes the complete one-shot installer asset set. Status: "
         "PREPARED_NOT_FLASHED; no hardware acceptance is implied.\n"
+        + ("LOCAL_ONLY: source-offer closure is omitted; do not redistribute.\n"
+           if candidate.get("local_only_test") == "1" else "")
     )
     all_files = sorted(path for path in output.iterdir() if path.is_file())
     sums = output / f"{prefix}-SHA256SUMS"
@@ -259,6 +265,7 @@ def main() -> int:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--product-commit", required=True)
     parser.add_argument("--release-kind", choices=("development", "nightly"), default="development")
+    parser.add_argument("--local-only-test", action="store_true")
     args = parser.parse_args()
     from combined_release import discover_runs
     if "--target" not in sys.argv:
@@ -301,8 +308,22 @@ def main() -> int:
         fail("artifact product commit does not match triggering workflow")
     if candidate.get("status") != "PREPARED_NOT_FLASHED":
         fail("candidate is not PREPARED_NOT_FLASHED")
-    if candidate.get("public_release_mode") != "1" or candidate.get("update_channel") != "dev":
+    local_only = candidate.get("local_only_test") == "1"
+    if args.local_only_test != local_only:
+        fail("local-only test option and build candidate disagree")
+    if local_only:
+        if (candidate.get("public_release_mode") != "0"
+                or candidate.get("source_offer_status") != "NOT_GENERATED_LOCAL_ONLY"
+                or candidate.get("redistribution_status") != "NOT_FOR_REDISTRIBUTION_LOCAL_ONLY"
+                or candidate.get("source_offer_index")
+                or candidate.get("source_offer_manifest_sha256")):
+            fail("local-only candidate has unexpected public or source-offer state")
+        if args.release_kind != "development":
+            fail("local-only install directories are development-only")
+    elif candidate.get("public_release_mode") != "1":
         fail("candidate is not a public dev build")
+    if candidate.get("update_channel") != "dev":
+        fail("candidate is not on the dev update channel")
     signed = candidate.get("ota_signing_mode") == "local"
     for field, expected in (
         ("image_profile", "ota"),
@@ -313,6 +334,8 @@ def main() -> int:
             fail(f"candidate has unexpected {field}")
     if candidate.get("ota_signing_mode") not in {"github", "local"}:
         fail("candidate has unexpected ota_signing_mode")
+    if local_only and (candidate.get("ota_signing_mode") != "local" or ota_format != "v3"):
+        fail("local-only install directory requires a locally signed OTA v3 candidate")
     ssh_enabled = candidate.get("ssh_enabled", "0")
     if ssh_enabled not in {"0", "1"}:
         fail("candidate has invalid ssh_enabled")

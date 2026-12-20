@@ -7,10 +7,13 @@ development image when the release source-offer assembler is unavailable. Set
 `LIBREECHO_LOCAL_ONLY_TEST=1` and pass `--no-publish`. It skips only
 corresponding-source offer assembly, records that omission in provenance, and
 continues to require the normal pinned source, payload, and image checks. It
-rejects public-release mode, OTA profiles, and signing. Its outputs are not a
-release or redistributable package; do not upload, publish, or use this mode for
-release candidates. The mode still builds the full configured development
-image and retains its local userdata inputs.
+requires a locally signed OTA v3 dev profile, rejects public-release mode, and
+cannot publish. Then pass the verified candidate to
+`build/ci/prepare-dev-release.py --local-only-test` to create the local
+installer directory (set `LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256` to the
+fingerprint of the local test public key). These artifacts are not
+redistributable; do not upload or publish them. The mode retains local userdata
+inputs.
 
 The public workflow is GitHub-hosted only. It does not use `LibreEcho-Build`, a
 self-hosted runner, Vaultwarden, sudo, private dependency roots, local caches,

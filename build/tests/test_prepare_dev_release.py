@@ -191,6 +191,83 @@ def add_v2_contract(run: Path, commits: dict[str, str], release: str = "0.14.0",
 
 
 class Tests(unittest.TestCase):
+    def test_prepares_local_only_signed_dev_directory_for_local_installer(self):
+        from build.tests.target_release_fixture import add_target_contract
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            run, commits = fixture(root)
+            candidate_path = run / "CURRENT.candidate"
+            candidate = dict(line.split("=", 1) for line in candidate_path.read_text().splitlines())
+            candidate.update({
+                "public_release_mode": "0",
+                "local_only_test": "1",
+                "source_offer_status": "NOT_GENERATED_LOCAL_ONLY",
+                "redistribution_status": "NOT_FOR_REDISTRIBUTION_LOCAL_ONLY",
+                "source_offer_index": "",
+                "source_offer_manifest_sha256": "",
+            })
+            candidate_path.write_text("".join(f"{key}={value}\n" for key, value in candidate.items()))
+            add_target_contract(run)
+            output = root / "local-release"
+            expected_key = digest(run / "ota-public-key.hex")
+            result = subprocess.run([
+                sys.executable, str(SCRIPT),
+                "--artifact-root", str(root),
+                "--output-dir", str(output),
+                "--product-commit", commits["product"],
+                "--local-only-test",
+            ], env={**os.environ, "LIBREECHO_OTA_EXPECTED_PUBLIC_KEY_SHA256": expected_key},
+                text=True, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("signed=1", result.stdout)
+            self.assertIn("ota_bundle=1", result.stdout)
+            build_manifest = json.loads(next(output.glob("*-build.json")).read_text())
+            self.assertTrue(build_manifest["local_only_test"])
+            self.assertEqual(build_manifest["source_offer_status"], "NOT_GENERATED_LOCAL_ONLY")
+            self.assertFalse(build_manifest["redistributable"])
+            self.assertTrue(any(path.name.endswith("-initial-install.tar") for path in output.iterdir()))
+            self.assertTrue(any(path.name.endswith("-installer.py") for path in output.iterdir()))
+            installer_path = ROOT / "tools" / "libreecho-install.py"
+            spec = importlib.util.spec_from_file_location("local_release_installer", installer_path)
+            self.assertIsNotNone(spec and spec.loader)
+            installer = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = installer
+            spec.loader.exec_module(installer)
+            release_tag = result.stdout.split("release_tag=", 1)[1].splitlines()[0]
+            prepared, _ = installer._prepare(output, root / "cache", release_tag, "radar_puffin")
+            self.assertEqual(prepared["release"], release_tag)
+
+    def test_local_only_candidate_requires_explicit_private_no_offer_contract(self):
+        from build.tests.target_release_fixture import add_target_contract
+        for mutation in ("no-flag", "public", "offer-index", "redistribution"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                run, commits = fixture(root)
+                candidate_path = run / "CURRENT.candidate"
+                candidate = dict(line.split("=", 1) for line in candidate_path.read_text().splitlines())
+                candidate.update({
+                    "public_release_mode": "0",
+                    "local_only_test": "1",
+                    "source_offer_status": "NOT_GENERATED_LOCAL_ONLY",
+                    "redistribution_status": "NOT_FOR_REDISTRIBUTION_LOCAL_ONLY",
+                    "source_offer_index": "",
+                    "source_offer_manifest_sha256": "",
+                })
+                if mutation == "public":
+                    candidate["public_release_mode"] = "1"
+                elif mutation == "offer-index":
+                    candidate["source_offer_index"] = str(run / "unexpected-index.json")
+                elif mutation == "redistribution":
+                    candidate["redistribution_status"] = "RELEASE_CLOSURE_REQUIRED"
+                candidate_path.write_text("".join(f"{key}={value}\n" for key, value in candidate.items()))
+                add_target_contract(run)
+                args = [sys.executable, str(SCRIPT), "--artifact-root", str(root),
+                        "--output-dir", str(root / "release"), "--product-commit", commits["product"]]
+                if mutation != "no-flag":
+                    args.append("--local-only-test")
+                result = subprocess.run(args, text=True, capture_output=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0)
+
     def test_signed_target_publishes_every_payload_and_manifest(self):
         from build.tests.target_release_fixture import add_target_contract
         with tempfile.TemporaryDirectory() as temporary:

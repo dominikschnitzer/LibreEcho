@@ -443,8 +443,8 @@ if [[ "$LOCAL_ONLY_TEST" == 1 ]]; then
   [[ "$PUBLIC_RELEASE_MODE" == 0 ]] || {
     echo "ERROR: local-only test mode cannot be combined with public-release mode" >&2; exit 1
   }
-  [[ "$IMAGE_PROFILE" == development && "$OTA_SIGNING_MODE" == github ]] || {
-    echo "ERROR: local-only test mode refuses OTA profiles and signing" >&2; exit 1
+  [[ "$IMAGE_PROFILE" == ota && "$OTA_SIGNING_MODE" == local && "$UPDATE_CHANNEL" == dev && "$SERVICE_PROFILE" == production && "$FEATURE_POLICY" == community-noncommercial ]] || {
+    echo "ERROR: local-only test mode requires a locally signed dev OTA profile" >&2; exit 1
   }
 fi
 if [[ "$FEATURE_POLICY" == exclude && "$SERVICE_PROFILE" != diagnostic ]]; then
@@ -2700,6 +2700,7 @@ userdata_tree_bytes=$userdata_tree_bytes
 source_offer_index=$source_offer_index
 source_offer_manifest_sha256=$source_offer_manifest_sha256
 source_offer_status=$([[ "$LOCAL_ONLY_TEST" == 1 ]] && echo NOT_GENERATED_LOCAL_ONLY || echo GENERATED_OR_NOT_REQUIRED)
+redistribution_status=$([[ "$LOCAL_ONLY_TEST" == 1 ]] && echo NOT_FOR_REDISTRIBUTION_LOCAL_ONLY || echo RELEASE_CLOSURE_REQUIRED)
 verifier=$RUN/verify.log
 marker_contract=PASS
 ota_bootctl_sha256=$ota_bootctl_sha
@@ -2836,6 +2837,7 @@ userdata_tree_bytes=$userdata_tree_bytes
 source_offer_index=$source_offer_index
 source_offer_manifest_sha256=$source_offer_manifest_sha256
 source_offer_status=$([[ "$LOCAL_ONLY_TEST" == 1 ]] && echo NOT_GENERATED_LOCAL_ONLY || echo GENERATED_OR_NOT_REQUIRED)
+redistribution_status=$([[ "$LOCAL_ONLY_TEST" == 1 ]] && echo NOT_FOR_REDISTRIBUTION_LOCAL_ONLY || echo RELEASE_CLOSURE_REQUIRED)
 ramdisk=$RUN/boot.ramdisk.cpio.xz
 ota_bootctl_sha256=$ota_bootctl_sha
 ota_update_verifier_sha256=$ota_verifier_sha
