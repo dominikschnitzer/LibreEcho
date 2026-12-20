@@ -29,6 +29,24 @@ def load_installer_module():
     return module
 
 
+class SignedV3FeatureBundleTests(unittest.TestCase):
+    def test_local_four_feature_bundle_must_match_signed_target_feature_set(self):
+        installer = load_installer_module()
+        names = ("tts", "wakeword", "stt", "assistant")
+        features = {name: {"sha256": name * 64, "size": len(name),
+                           "manifest_sha256": (name + "0") * 32,
+                           "manifest_size": len(name) + 1} for name in names}
+        target = {"boot_sha256": "a" * 64, "features": features}
+        bundle = {"boot": {"sha256": "a" * 64}, "features": [
+            {"name": name, "payload": {"sha256": record["sha256"], "size": record["size"]},
+             "manifest": {"sha256": record["manifest_sha256"], "size": record["manifest_size"]}}
+            for name, record in features.items()]}
+        installer._v3_matches_bundle(target, bundle)
+        bundle["features"].pop()
+        with self.assertRaises(installer.InstallerError):
+            installer._v3_matches_bundle(target, bundle)
+
+
 class BootSlotVerificationTests(unittest.TestCase):
     """The installer must not leave a device on an unconfirmed slot.
 

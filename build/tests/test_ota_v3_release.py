@@ -46,6 +46,19 @@ class V3ReleaseIntegrationTests(unittest.TestCase):
         self.assertTrue(callable(getattr(v3, 'sign', None)), 'v3 signer missing')
         v3.sign(self.run_dir, self.secret, self.public, self.ota, self.anchor)
 
+    def test_four_feature_contract_requires_local_dev_build_tag(self):
+        plan = {'features': [{'feature_id': name} for name in ('tts', 'wakeword', 'stt', 'assistant')],
+                'update_channel': 'dev',
+                'release': 'radar-puffin-build-abcdef0-1234567890abcdef-1234567890abcdef'}
+        env = {'LIBREECHO_LOCAL_ONLY_TEST': '1', 'LIBREECHO_PUBLIC_RELEASE': '0',
+               'LIBREECHO_OTA_SIGNING_MODE': 'local'}
+        with patch.dict(os.environ, env, clear=False):
+            self.assertEqual(v3.features_for(plan), ('tts', 'wakeword', 'stt', 'assistant'))
+            for bad in ({**plan, 'update_channel': 'stable'},
+                        {**plan, 'release': 'radar-puffin-v0.14.0'}):
+                with self.subTest(bad=bad), self.assertRaises(ContractError):
+                    v3.features_for(bad)
+
     def test_v3_signing_is_deterministic_and_existing_validator_dispatches(self):
         self.sign()
         original = self.ota.read_bytes()

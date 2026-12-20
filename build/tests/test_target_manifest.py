@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -96,6 +97,42 @@ class TargetManifestTests(unittest.TestCase):
                 result = subprocess.run(self.command(catalog, boot, second, target), capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(raw, (second / 'target.manifest').read_bytes())
+
+    def test_local_only_four_feature_target_is_gated_and_ordered(self):
+        catalog, boot = fixture(self.root)
+        data = json.loads(catalog.read_text())
+        wanted = ('tts', 'wakeword', 'stt', 'assistant')
+        data['features'] = {name: data['features'][name] for name in wanted}
+        catalog.write_text(json.dumps(data))
+        base_env = {**os.environ, 'LIBREECHO_LOCAL_ONLY_TEST': '1',
+                    'LIBREECHO_LOCAL_ONLY_SKIP_AIRPLAY': '1',
+                    'LIBREECHO_PUBLIC_RELEASE': '0', 'LIBREECHO_OTA_SIGNING_MODE': 'local'}
+        out = self.root / 'local-four'
+        command = self.command(catalog, boot, out)
+        result = subprocess.run(command, env=base_env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        values = dict(line.split('=', 1) for line in (out / 'target.manifest').read_text().splitlines())
+        self.assertEqual(values['feature_ids'], ','.join(wanted))
+        self.assertEqual([key.split('_')[1] for key in values
+                          if key.startswith('feature_') and key.endswith('_asset')
+                          and not key.endswith('_manifest_asset')], list(wanted))
+
+        for env, channel, feature_names in (
+            ({k: v for k, v in base_env.items() if k != 'LIBREECHO_OTA_SIGNING_MODE'}, 'dev', wanted),
+            (base_env, 'stable', wanted),
+            (base_env, 'dev', ('tts', 'wakeword', 'stt')),
+        ):
+            bad_catalog = self.root / ('bad-' + str(len(feature_names)) + '-' + channel + '.json')
+            data['features'] = {name: json.loads(catalog.read_text())['features'][name]
+                                for name in feature_names}
+            bad_catalog.write_text(json.dumps(data))
+            bad_command = command.copy()
+            bad_command[bad_command.index('--candidate-catalog') + 1] = str(bad_catalog)
+            bad_command[bad_command.index('--update-channel') + 1] = channel
+            bad_command[bad_command.index('--output') + 1] = str(self.root / 'bad-target.manifest')
+            bad_command[bad_command.index('--asset-output-dir') + 1] = str(self.root / 'bad-assets')
+            rejected = subprocess.run(bad_command, env=env, capture_output=True, text=True)
+            self.assertNotEqual(rejected.returncode, 0)
 
     def test_gate_rejects_foreign_release_and_forbidden_fields(self):
         out, _, _ = self.run_planner()

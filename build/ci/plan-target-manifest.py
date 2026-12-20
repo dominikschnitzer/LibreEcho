@@ -69,7 +69,7 @@ def plan(catalog_path, boot, *, target, release, version, update_channel, config
               'update_channel': update_channel, 'service_profile': 'production',
               'commit_policy': 'after-slot-confirm', 'minimum_updater_schema': 3,
               'boot_filename': 'boot.img', 'boot_size': boot_size, 'boot_sha256': boot_sha,
-              'features': records, 'config_schema': config_schema, '_feature_ids': features}
+              'features': records, 'config_schema': config_schema}
     result['transaction_id'] = transaction_id(result)
     emit_manifest(result)
     return result, sources

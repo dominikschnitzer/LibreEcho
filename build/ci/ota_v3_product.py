@@ -28,7 +28,10 @@ def features_for(plan=None):
     if ids == LOCAL_TEST_FEATURES:
         if (os.environ.get('LIBREECHO_LOCAL_ONLY_TEST') != '1'
                 or os.environ.get('LIBREECHO_PUBLIC_RELEASE', '0') != '0'
-                or os.environ.get('LIBREECHO_OTA_SIGNING_MODE') != 'local'):
+                or os.environ.get('LIBREECHO_OTA_SIGNING_MODE') != 'local'
+                or plan.get('update_channel') != 'dev'
+                or not isinstance(plan.get('release'), str)
+                or not re.fullmatch(r'radar-puffin-(?:build|nightly)-[a-f0-9]{7}-[a-f0-9]{16}-[a-f0-9]{16}', plan['release'])):
             fail('four-feature target requires the gated local-only signed dev test path')
         return LOCAL_TEST_FEATURES
     return DEFAULT_FEATURES
