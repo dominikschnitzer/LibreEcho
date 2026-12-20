@@ -1251,7 +1251,7 @@ def format_userdata_in_fastboot(fastboot_bin: str, serial: str, timeout: float) 
         _run_command(
             [str(mke2fs), "-F", "-t", "ext4", "-b", "4096", "-L", "LIBREECHO_DATA",
              "-m", "0", "-O", features,
-             "-E", "lazy_itable_init=0,lazy_journal_init=0", str(raw)],
+             "-E", "lazy_itable_init=0,lazy_journal_init=0", str(raw), str(size // 4096)],
             max(timeout, 300),
         )
         # env affects only this child process, not the caller's global locale.

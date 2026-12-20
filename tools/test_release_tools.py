@@ -362,6 +362,7 @@ esac
         )
         self.assertEqual(INSTALLER.USERDATA_EXT4_OPTIONAL_DISABLES, ("^orphan_file",))
         self.assertIn('"-O", features,', source)
+        self.assertIn('str(raw), str(size // 4096)', source)
 
     def test_adb_diagnostics_capture_read_only_command_bundle(self) -> None:
         calls = []
