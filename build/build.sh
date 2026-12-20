@@ -198,6 +198,7 @@ WAKEWORD_MANIFEST_OVERRIDE="${LIBREECHO_WAKEWORD_MANIFEST_OVERRIDE:-}"
 STT_PAYLOAD_OVERRIDE="${LIBREECHO_STT_PAYLOAD_OVERRIDE:-}"
 STT_MANIFEST_OVERRIDE="${LIBREECHO_STT_MANIFEST_OVERRIDE:-}"
 PUBLIC_RELEASE_MODE="${LIBREECHO_PUBLIC_RELEASE:-0}"
+LOCAL_ONLY_TEST="${LIBREECHO_LOCAL_ONLY_TEST:-0}"
 PRODUCT_SRC="${LIBREECHO_PRODUCT_SRC:-}"
 product_head=
 product_state=not-applicable
@@ -434,6 +435,18 @@ case "$FEATURE_POLICY" in
   *) echo "ERROR: invalid feature policy: $FEATURE_POLICY" >&2; exit 1 ;;
 esac
 case "$PUBLIC_RELEASE_MODE" in 0|1) ;; *) echo "ERROR: LIBREECHO_PUBLIC_RELEASE must be 0 or 1" >&2; exit 1 ;; esac
+case "$LOCAL_ONLY_TEST" in 0|1) ;; *) echo "ERROR: LIBREECHO_LOCAL_ONLY_TEST must be 0 or 1" >&2; exit 1 ;; esac
+if [[ "$LOCAL_ONLY_TEST" == 1 ]]; then
+  [[ $publish_current -eq 0 ]] || {
+    echo "ERROR: local-only test mode requires --no-publish" >&2; exit 1
+  }
+  [[ "$PUBLIC_RELEASE_MODE" == 0 ]] || {
+    echo "ERROR: local-only test mode cannot be combined with public-release mode" >&2; exit 1
+  }
+  [[ "$IMAGE_PROFILE" == development && "$OTA_SIGNING_MODE" == github ]] || {
+    echo "ERROR: local-only test mode refuses OTA profiles and signing" >&2; exit 1
+  }
+fi
 if [[ "$FEATURE_POLICY" == exclude && "$SERVICE_PROFILE" != diagnostic ]]; then
   echo "ERROR: feature exclusion requires --service-profile diagnostic" >&2
   exit 1
@@ -633,11 +646,11 @@ if [[ "$FEATURES_ENABLED" == 1 ]]; then
   ESPEAK_SOURCE="${LIBREECHO_ESPEAK_SOURCE:?ERROR: set LIBREECHO_ESPEAK_SOURCE explicitly}"
   FLITE_SOURCE="${LIBREECHO_FLITE_SOURCE:?ERROR: set LIBREECHO_FLITE_SOURCE explicitly}"
   SPEEX_PREFIX="${LIBREECHO_SPEEX_PREFIX:?ERROR: set LIBREECHO_SPEEX_PREFIX explicitly}"
-  if [[ "$PUBLIC_RELEASE_MODE" != 1 ]]; then
+  if [[ "$PUBLIC_RELEASE_MODE" != 1 && "$LOCAL_ONLY_TEST" != 1 ]]; then
     SOURCE_OFFER_INPUTS="${LIBREECHO_SOURCE_OFFER_INPUTS:?ERROR: set LIBREECHO_SOURCE_OFFER_INPUTS explicitly}"
   fi
   feature_directories=("$SHERPA_SOURCE" "$SHERPA_PREFIX" "$ORT_BUILD" "$ORT_PREFIX" "$ESPEAK_SOURCE" "$FLITE_SOURCE" "$SPEEX_PREFIX")
-  [[ "$PUBLIC_RELEASE_MODE" == 1 ]] || feature_directories+=("$SOURCE_OFFER_INPUTS")
+  [[ "$PUBLIC_RELEASE_MODE" == 1 || "$LOCAL_ONLY_TEST" == 1 ]] || feature_directories+=("$SOURCE_OFFER_INPUTS")
   for directory in "${feature_directories[@]}"; do
     [[ -d "$directory" && ! -L "$directory" ]] || {
       echo "ERROR: explicit feature dependency is missing or a symlink: $directory" >&2
@@ -657,7 +670,7 @@ if [[ "$FEATURES_ENABLED" == 1 ]]; then
     rm -rf "$FLITE_SOURCE/build"
     cp -a "$FLITE_BUILT_ROOT/build" "$FLITE_SOURCE/build"
   fi
-  if [[ "$PUBLIC_RELEASE_MODE" != 1 ]]; then
+  if [[ "$PUBLIC_RELEASE_MODE" != 1 && "$LOCAL_ONLY_TEST" != 1 ]]; then
   [[ -x "$ASSEMBLE_SOURCE_OFFERS" ]] || {
     echo "ERROR: source-offer assembler is unavailable: $ASSEMBLE_SOURCE_OFFERS" >&2
     exit 1
@@ -2403,7 +2416,7 @@ fi
 source_offer_index=
 source_offer_manifest_sha256=
 source_offer_archives=()
-if [[ "$FEATURES_ENABLED" == 1 && "$PUBLIC_RELEASE_MODE" != 1 ]]; then
+if [[ "$FEATURES_ENABLED" == 1 && "$PUBLIC_RELEASE_MODE" != 1 && "$LOCAL_ONLY_TEST" != 1 ]]; then
   echo "=== snapshotting immutable run-local source-offer relink inputs ==="
   SOURCE_OFFER_RELINK_STAGE="$RUN/source-offer-relink-stage"
   SOURCE_OFFER_RELINK_ROOT="$RUN/components/source-offer-relink"
@@ -2582,6 +2595,7 @@ feature_policy=$FEATURE_POLICY
 update_channel=$UPDATE_CHANNEL
 run_id=$run_id
 public_release_mode=$PUBLIC_RELEASE_MODE
+local_only_test=$LOCAL_ONLY_TEST
 build_source=$PIPELINE
 build_git_head=$build_head
 build_git_state=$build_state
@@ -2685,6 +2699,7 @@ userdata_tree_manifest_sha256=$userdata_manifest_sha
 userdata_tree_bytes=$userdata_tree_bytes
 source_offer_index=$source_offer_index
 source_offer_manifest_sha256=$source_offer_manifest_sha256
+source_offer_status=$([[ "$LOCAL_ONLY_TEST" == 1 ]] && echo NOT_GENERATED_LOCAL_ONLY || echo GENERATED_OR_NOT_REQUIRED)
 verifier=$RUN/verify.log
 marker_contract=PASS
 ota_bootctl_sha256=$ota_bootctl_sha
@@ -2715,6 +2730,7 @@ feature_policy=$FEATURE_POLICY
 update_channel=$UPDATE_CHANNEL
 run_id=$run_id
 public_release_mode=$PUBLIC_RELEASE_MODE
+local_only_test=$LOCAL_ONLY_TEST
 build_source=$PIPELINE
 build_git_head=$build_head
 build_git_state=$build_state
@@ -2819,6 +2835,7 @@ userdata_tree_manifest_sha256=$userdata_manifest_sha
 userdata_tree_bytes=$userdata_tree_bytes
 source_offer_index=$source_offer_index
 source_offer_manifest_sha256=$source_offer_manifest_sha256
+source_offer_status=$([[ "$LOCAL_ONLY_TEST" == 1 ]] && echo NOT_GENERATED_LOCAL_ONLY || echo GENERATED_OR_NOT_REQUIRED)
 ramdisk=$RUN/boot.ramdisk.cpio.xz
 ota_bootctl_sha256=$ota_bootctl_sha
 ota_update_verifier_sha256=$ota_verifier_sha
