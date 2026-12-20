@@ -199,6 +199,7 @@ STT_PAYLOAD_OVERRIDE="${LIBREECHO_STT_PAYLOAD_OVERRIDE:-}"
 STT_MANIFEST_OVERRIDE="${LIBREECHO_STT_MANIFEST_OVERRIDE:-}"
 PUBLIC_RELEASE_MODE="${LIBREECHO_PUBLIC_RELEASE:-0}"
 LOCAL_ONLY_TEST="${LIBREECHO_LOCAL_ONLY_TEST:-0}"
+LOCAL_ONLY_SKIP_AIRPLAY="${LIBREECHO_LOCAL_ONLY_SKIP_AIRPLAY:-0}"
 PRODUCT_SRC="${LIBREECHO_PRODUCT_SRC:-}"
 product_head=
 product_state=not-applicable
@@ -436,6 +437,12 @@ case "$FEATURE_POLICY" in
 esac
 case "$PUBLIC_RELEASE_MODE" in 0|1) ;; *) echo "ERROR: LIBREECHO_PUBLIC_RELEASE must be 0 or 1" >&2; exit 1 ;; esac
 case "$LOCAL_ONLY_TEST" in 0|1) ;; *) echo "ERROR: LIBREECHO_LOCAL_ONLY_TEST must be 0 or 1" >&2; exit 1 ;; esac
+[[ "$LOCAL_ONLY_SKIP_AIRPLAY" == 0 || "$LOCAL_ONLY_SKIP_AIRPLAY" == 1 ]] || {
+  echo "ERROR: LIBREECHO_LOCAL_ONLY_SKIP_AIRPLAY must be 0 or 1" >&2; exit 1
+}
+if [[ "$LOCAL_ONLY_SKIP_AIRPLAY" == 1 && "$LOCAL_ONLY_TEST" != 1 ]]; then
+  echo "ERROR: skipping AirPlay is allowed only in local-only test mode" >&2; exit 1
+fi
 if [[ "$LOCAL_ONLY_TEST" == 1 ]]; then
   [[ $publish_current -eq 0 ]] || {
     echo "ERROR: local-only test mode requires --no-publish" >&2; exit 1
@@ -1873,6 +1880,9 @@ AIRPLAY_AUDIO_CONTRACT="$TOOLS_DIR/airplay/test_audio_engine_contract.py"
 python3 -B "$AIRPLAY_AUDIO_CONTRACT" | tee "$RUN/airplay-audio-contract.log"
 airplay_audio_contract_sha="$(sha256sum "$RUN/airplay-audio-contract.log" | awk '{print $1}')"
 
+if [[ "$LOCAL_ONLY_SKIP_AIRPLAY" == 1 ]]; then
+  echo "=== omitting AirPlay payload in explicitly local-only test mode ==="
+else
 echo "=== building packaged ARM32 AirPlay 2 payload ==="
 AIRPLAY_BUILDER="$TOOLS_DIR/airplay/build_airplay.sh"
 [[ -x "$AIRPLAY_BUILDER" ]] || {
@@ -2050,6 +2060,8 @@ echo "airplay_payload_sha256=$airplay_payload_sha"
 echo "airplay_payload_size=$airplay_payload_size"
 echo "airplay_feature_manifest_sha256=$airplay_feature_manifest_sha"
 
+fi
+
 echo "=== packaging two-voice TTS as an external feature payload ==="
 TTS_FEATURE_PACKAGER="$TOOLS_DIR/tts/package_feature.sh"
 [[ -x "$TTS_FEATURE_PACKAGER" ]] || {
@@ -2162,9 +2174,22 @@ assistant_feature_manifest_sha="$(
 echo "assistant_payload_sha256=$assistant_payload_sha"
 echo "assistant_payload_size=$assistant_payload_size"
 echo "assistant_feature_manifest_sha256=$assistant_feature_manifest_sha"
-feature_builder_args=(
-  --airplay-payload "$AIRPLAY_PAYLOAD"
-  --airplay-payload-manifest "$AIRPLAY_FEATURE_MANIFEST"
+feature_builder_args=()
+feature_verifier_args=()
+if [[ "$LOCAL_ONLY_SKIP_AIRPLAY" == 1 ]]; then
+  feature_builder_args+=(--local-only-skip-airplay)
+  feature_verifier_args+=(--local-only-skip-airplay)
+else
+  feature_builder_args+=(
+    --airplay-payload "$AIRPLAY_PAYLOAD"
+    --airplay-payload-manifest "$AIRPLAY_FEATURE_MANIFEST"
+  )
+  feature_verifier_args+=(
+    --expected-airplay-payload-sha256 "$airplay_payload_sha"
+    --expected-airplay-payload-size "$airplay_payload_size"
+  )
+fi
+feature_builder_args+=(
   --tts-payload "$TTS_PAYLOAD"
   --tts-payload-manifest "$TTS_FEATURE_MANIFEST"
   --stt-payload "$STT_PAYLOAD"
@@ -2172,9 +2197,7 @@ feature_builder_args=(
   --assistant-payload "$ASSISTANT_PAYLOAD"
   --assistant-payload-manifest "$ASSISTANT_FEATURE_MANIFEST"
 )
-feature_verifier_args=(
-  --expected-airplay-payload-sha256 "$airplay_payload_sha"
-  --expected-airplay-payload-size "$airplay_payload_size"
+feature_verifier_args+=(
   --expected-tts-payload-sha256 "$tts_payload_sha"
   --expected-tts-payload-size "$tts_payload_size"
   --expected-stt-payload-sha256 "$stt_payload_sha"
@@ -2497,18 +2520,23 @@ feature_asset_inventory=
 feature_candidate_catalog=
 if [[ "$OTA_FORMAT" == v3 ]]; then
   [[ "$FEATURES_ENABLED" == 1 && "$WAKEWORD_ENABLED" == 1 && "$SERVICE_PROFILE" == production ]] || {
-    echo "ERROR: OTA v3 requires the complete five-feature production catalog; feature-only builds are rejected" >&2
+    echo "ERROR: OTA v3 requires a production feature catalog; only the explicit local-only AirPlay omission is allowed" >&2
     exit 1
   }
   feature_candidate_catalog="$RUN/feature-candidate-catalog.json"
   feature_plan="$RUN/feature-plan.json"
   feature_asset_inventory="$RUN/feature-assets.json"
-  python3 - "$RUN/manifest.json" "$feature_candidate_catalog" \
-    airplay2 "$AIRPLAY_PAYLOAD" "$AIRPLAY_FEATURE_MANIFEST" \
-    tts "$TTS_PAYLOAD" "$TTS_FEATURE_MANIFEST" \
-    wakeword "$WAKE_PAYLOAD" "$WAKE_FEATURE_MANIFEST" \
-    stt "$STT_PAYLOAD" "$STT_FEATURE_MANIFEST" \
-    assistant "$ASSISTANT_PAYLOAD" "$ASSISTANT_FEATURE_MANIFEST" <<'PY'
+  feature_plan_args=()
+  if [[ "$LOCAL_ONLY_SKIP_AIRPLAY" != 1 ]]; then
+    feature_plan_args+=(airplay2 "$AIRPLAY_PAYLOAD" "$AIRPLAY_FEATURE_MANIFEST")
+  fi
+  feature_plan_args+=(
+    tts "$TTS_PAYLOAD" "$TTS_FEATURE_MANIFEST"
+    wakeword "$WAKE_PAYLOAD" "$WAKE_FEATURE_MANIFEST"
+    stt "$STT_PAYLOAD" "$STT_FEATURE_MANIFEST"
+    assistant "$ASSISTANT_PAYLOAD" "$ASSISTANT_FEATURE_MANIFEST"
+  )
+  python3 - "$RUN/manifest.json" "$feature_candidate_catalog" "${feature_plan_args[@]}" <<'PY'
 import hashlib, json, pathlib, sys
 manifest_path, output_path = map(pathlib.Path, sys.argv[1:3])
 args = sys.argv[3:]
@@ -2596,6 +2624,7 @@ update_channel=$UPDATE_CHANNEL
 run_id=$run_id
 public_release_mode=$PUBLIC_RELEASE_MODE
 local_only_test=$LOCAL_ONLY_TEST
+local_only_skip_airplay=$LOCAL_ONLY_SKIP_AIRPLAY
 build_source=$PIPELINE
 build_git_head=$build_head
 build_git_state=$build_state
@@ -2732,6 +2761,7 @@ update_channel=$UPDATE_CHANNEL
 run_id=$run_id
 public_release_mode=$PUBLIC_RELEASE_MODE
 local_only_test=$LOCAL_ONLY_TEST
+local_only_skip_airplay=$LOCAL_ONLY_SKIP_AIRPLAY
 build_source=$PIPELINE
 build_git_head=$build_head
 build_git_state=$build_state
