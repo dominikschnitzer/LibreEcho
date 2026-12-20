@@ -108,6 +108,30 @@ class V3TargetTests(unittest.TestCase):
         with self.assertRaisesRegex(installer.InstallerError, "boot"):
             installer._v3_matches_bundle(v3, bundle_manifest(files, boot="cd" * 32))
 
+    def test_four_feature_generation_publisher_uses_only_signed_features(self) -> None:
+        files = payloads()
+        selected = ("tts", "wakeword", "stt", "assistant")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_ota(root, target_manifest(files, features=",".join(selected)))
+            v3 = installer.load_v3_target(root, RELEASE, "radar_puffin")
+            manifest = {
+                "release": RELEASE,
+                "boot": {"sha256": "ab" * 32},
+                "features": [
+                    {"name": name,
+                     "payload": {"sha256": sha(files[name]["payload"]), "size": len(files[name]["payload"])},
+                     "manifest": {"sha256": sha(files[name]["manifest"]), "size": len(files[name]["manifest"])}}
+                    for name in selected
+                ],
+            }
+            result = subprocess.CompletedProcess([], 0, f"GENERATION_OK:{v3['transaction_id']}\n", "")
+            with mock.patch.object(installer, "_run_command", return_value=result):
+                installer.publish_v3_generation("adb", "SERIAL", root, manifest, v3)
+            script = (root / RELEASE / "v3-generation" / "publish-generation.sh").read_text()
+        self.assertIn("for feature in tts wakeword stt assistant; do", script)
+        self.assertNotIn("for feature in airplay2 tts wakeword stt assistant; do", script)
+
 
 class GenerationPublisherScriptTests(unittest.TestCase):
     """Run the real device-side publisher against a fake /data with stub device tools."""

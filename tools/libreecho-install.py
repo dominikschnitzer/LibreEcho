@@ -3056,13 +3056,20 @@ def publish_v3_generation(
     written and the boot animation never ends.
     """
     _v3_matches_bundle(v3, manifest)
+    feature_ids = tuple(v3["features"])
+    if feature_ids not in (V3_FEATURES, V3_LOCAL_TEST_FEATURES):
+        raise InstallerError("signed v3 target has an unsupported generation feature set")
     cache_root = Path(cache_root)
     work = cache_root / manifest["release"] / "v3-generation"
     work.mkdir(parents=True, exist_ok=True)
     (work / "target.manifest").write_bytes(v3["manifest"])
     (work / "target.manifest.sig").write_bytes(v3["signature"])
     script = work / "publish-generation.sh"
-    script.write_text(ROOT_GENERATION_PUBLISHER, encoding="utf-8")
+    publisher = ROOT_GENERATION_PUBLISHER.replace(
+        "for feature in airplay2 tts wakeword stt assistant; do",
+        f"for feature in {' '.join(feature_ids)}; do",
+    )
+    script.write_text(publisher, encoding="utf-8")
     config = work / "publish-generation.conf"
     config.write_text(f"TX={v3['transaction_id']}\nMANIFEST_SHA256={v3['manifest_sha256']}\n", encoding="ascii")
     config.chmod(0o600)
