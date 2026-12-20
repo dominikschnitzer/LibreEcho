@@ -432,7 +432,8 @@ def main() -> int:
         ota_target = output / f"{prefix}.ota.tar"
         shutil.copyfile(ota_bundles[0], ota_target)
         copied.append(ota_target)
-    for feature in FEATURES:
+    release_features = tuple(record['feature_id'] for record in feature_plan['features']) if feature_plan else FEATURES
+    for feature in release_features:
         key = "airplay" if feature == "airplay2" else feature
         copy(
             run / "features" / f"{feature}.squashfs",

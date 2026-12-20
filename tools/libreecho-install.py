@@ -1907,7 +1907,8 @@ def _write_state(path: Path, state: dict[str, Any]) -> None:
 
 def _target_metadata_assets(release_dir: Path, prefix: str, release_tag: str, plan: dict, inventory: dict) -> set[str]:
     """Standalone host-side v3 closure; distribution has no Product modules."""
-    features = ('airplay2', 'tts', 'wakeword', 'stt', 'assistant')
+    default_features = ('airplay2', 'tts', 'wakeword', 'stt', 'assistant')
+    local_features = ('tts', 'wakeword', 'stt', 'assistant')
     fields = ('asset', 'size', 'sha256', 'manifest_asset', 'manifest_size', 'manifest_sha256', 'daemon_path', 'daemon_sha256')
     top = ('format', 'manifest_version', 'board', 'soc', 'architecture', 'image_profile', 'transaction_type', 'transaction_id', 'release', 'version', 'update_channel', 'service_profile', 'minimum_updater_schema', 'commit_policy', 'boot_filename', 'boot_size', 'boot_sha256', 'feature_ids')
     expected_keys = set(top) - {'feature_ids'} | {'schema', 'features', 'config_schema'}
@@ -1921,14 +1922,22 @@ def _target_metadata_assets(release_dir: Path, prefix: str, release_tag: str, pl
             or not re.fullmatch(r'[0-9a-f]{64}', str(plan['boot_sha256']))):
         raise InstallerError('invalid v3 version, boot or config schema')
     records = plan['features']
-    if not isinstance(records, list) or [r.get('feature_id') for r in records if isinstance(r, dict)] != list(features):
-        raise InstallerError('v3 target must contain all five features')
+    feature_ids = tuple(r.get('feature_id') for r in records if isinstance(r, dict)) if isinstance(records, list) else ()
+    if feature_ids not in (default_features, local_features):
+        raise InstallerError('v3 target feature set/order is invalid')
+    if feature_ids == local_features and not (
+            plan.get('update_channel') == 'dev'
+            and release_tag.startswith(('radar-puffin-build-', 'radar-puffin-nightly-'))):
+        raise InstallerError('four-feature v3 target requires a dev build tag')
     material = {k: v for k, v in plan.items() if k != 'transaction_id'}
     if plan['transaction_id'] != 'txn-' + hashlib.sha256(json.dumps(material, sort_keys=True, separators=(',', ':')).encode()).hexdigest()[:24]:
         raise InstallerError('v3 transaction identity mismatch')
     assets = []
-    daemon_names = ('libreecho-audio-engine', 'libreecho-ttsd', 'libreecho-waked', 'libreecho-sttd', 'libreecho-agentd')
-    for record, daemon in zip(records, daemon_names):
+    daemon_names = {'airplay2': 'libreecho-audio-engine', 'tts': 'libreecho-ttsd',
+                    'wakeword': 'libreecho-waked', 'stt': 'libreecho-sttd',
+                    'assistant': 'libreecho-agentd'}
+    for record in records:
+        daemon = daemon_names[record.get('feature_id')]
         if (set(record) != set(fields) | {'feature_id'} or record['daemon_path'] != 'usr/local/sbin/' + daemon
                 or not re.fullmatch(r'[0-9a-f]{64}', str(record['daemon_sha256']))):
             raise InstallerError('invalid v3 feature fields or daemon')
@@ -1953,7 +1962,7 @@ def _target_metadata_assets(release_dir: Path, prefix: str, release_tag: str, pl
     if completeness != dict(schema='libreecho-release-completeness-v1', target=target, references=refs):
         raise InstallerError('v3 completeness is not owned by this release')
     # Pin the OTA and recovery route to the same exact manifest serialization.
-    ordered = [(k, ','.join(features) if k == 'feature_ids' else plan[k]) for k in top]
+    ordered = [(k, ','.join(feature_ids) if k == 'feature_ids' else plan[k]) for k in top]
     for record in records:
         ordered.extend((f'feature_{record["feature_id"]}_{k}', record[k]) for k in fields)
     ordered.append(('config_schema', plan['config_schema']))
@@ -1964,10 +1973,21 @@ def _target_metadata_assets(release_dir: Path, prefix: str, release_tag: str, pl
         members = archive.getmembers()
         if [m.name for m in members] != ['manifest', 'manifest.sig', 'boot.img'] or any(not m.isfile() for m in members) or members[0].size > 65536:
             raise InstallerError('invalid v3 OTA control member set')
-        if archive.extractfile('manifest').read() != raw:
+        signed_manifest = archive.extractfile('manifest').read()
+        signature = archive.extractfile('manifest.sig').read()
+        if signed_manifest != raw or not re.fullmatch(rb'[0-9a-f]{128}\n', signature):
             raise InstallerError('v3 OTA differs from recovery target')
-    names = {f'{prefix}-feature-plan.json', f'{prefix}-feature-assets.json', completeness_path.name, *(a['name'] for a in assets)}
-    names.update(f'{prefix}-{fid}.{suffix}' for fid in features for suffix in ('squashfs', 'manifest.json'))
+    public_key_path = release_dir / f'{prefix}-ota-public-key.hex'
+    _safe_regular(public_key_path)
+    try:
+        public_key = bytes.fromhex(public_key_path.read_text(encoding='ascii').strip())
+        from nacl.signing import VerifyKey
+        VerifyKey(public_key).verify(signed_manifest, bytes.fromhex(signature[:-1].decode('ascii')))
+    except Exception as error:
+        raise InstallerError('v3 target signature verification failed') from error
+    names = {f'{prefix}-feature-plan.json', f'{prefix}-feature-assets.json', completeness_path.name,
+             public_key_path.name, *(a['name'] for a in assets)}
+    names.update(f'{prefix}-{fid}.{suffix}' for fid in feature_ids for suffix in ('squashfs', 'manifest.json'))
     if target == 'radar_puffin':
         names.update({'libreecho-install.zip', 'bundle.manifest'})
     return names
